@@ -51,11 +51,29 @@ protocol SearchViewControllerDelegate: AnyObject {
     func searchViewControllerWillHide(_ searchViewController: SearchViewController)
 }
 
+/**
+ * SearchViewController displays search suggestions and handles user interaction with them.
+ * 
+ * This view controller is responsible for showing search suggestions when the user
+ * types in the address bar. It inherits from SiteTableViewController which sets
+ * keyboardDismissMode = .onDrag by default, causing the search controller to be
+ * dismissed when the user tries to scroll the suggestions list.
+ * 
+ * To fix this issue (particularly when New Tab is set to Custom), we:
+ * 1. Override keyboardDismissMode to .none to prevent automatic dismissal on scroll
+ * 2. Add a custom pan gesture recognizer to allow dismissing by dragging down from the top
+ * 3. Implement UIGestureRecognizerDelegate to handle gesture conflicts properly
+ * 
+ * This ensures that users can scroll through suggestions without accidentally
+ * dismissing the search controller, while still providing a way to dismiss it
+ * when intended.
+ */
 class SearchViewController: SiteTableViewController,
                             KeyboardHelperDelegate,
                             SearchViewDelegate,
                             FeatureFlaggable,
-                            Notifiable {
+                            Notifiable,
+                            UIGestureRecognizerDelegate {
     typealias ExtraKey = TelemetryWrapper.EventExtraKey
 
     var searchDelegate: SearchViewControllerDelegate?
@@ -114,6 +132,11 @@ class SearchViewController: SiteTableViewController,
         getCachedTabs()
         KeyboardHelper.defaultHelper.addDelegate(self)
 
+        // Override the keyboardDismissMode to prevent dismissal when scrolling
+        // This fixes the issue where suggestions view closes when attempting to scroll
+        // when New Tab is set to Custom
+        tableView.keyboardDismissMode = .none
+
         searchEngineContainerView.layer.shadowRadius = 0
         searchEngineContainerView.layer.shadowOpacity = 100
         searchEngineContainerView.layer.shadowOffset = CGSize(
@@ -142,6 +165,51 @@ class SearchViewController: SiteTableViewController,
         setupNotifications(forObserver: self, observing: [.DynamicFontChanged,
                                                           .SearchSettingsChanged,
                                                           .SponsoredAndNonSponsoredSuggestionsChanged])
+        
+        // Add pan gesture recognizer to allow dismissing by dragging down from top
+        setupDismissGestureRecognizer()
+    }
+    
+    private func setupDismissGestureRecognizer() {
+        let panGesture = UIPanGestureRecognizer(target: self, action: #selector(handleDismissPan(_:)))
+        panGesture.delegate = self
+        view.addGestureRecognizer(panGesture)
+    }
+    
+    @objc private func handleDismissPan(_ gesture: UIPanGestureRecognizer) {
+        let translation = gesture.translation(in: view)
+        let velocity = gesture.velocity(in: view)
+        
+        // Only handle downward pan gestures from the top of the view
+        guard translation.y > 0 && gesture.location(in: view).y < 100 else { return }
+        
+        switch gesture.state {
+        case .changed:
+            // Optional: Add visual feedback during the pan
+            break
+        case .ended:
+            // Dismiss if the gesture was significant enough
+            if translation.y > 50 || velocity.y > 500 {
+                searchDelegate?.searchViewControllerWillHide(self)
+            }
+        default:
+            break
+        }
+    }
+    
+    // MARK: - UIGestureRecognizerDelegate
+    
+    func gestureRecognizer(_ gestureRecognizer: UIGestureRecognizer, shouldRecognizeSimultaneouslyWith otherGestureRecognizer: UIGestureRecognizer) -> Bool {
+        // Allow the pan gesture to work simultaneously with the table view's scroll gesture
+        // but only if the pan gesture is for dismissing (downward from top)
+        if let panGesture = gestureRecognizer as? UIPanGestureRecognizer {
+            let translation = panGesture.translation(in: view)
+            let location = panGesture.location(in: view)
+            
+            // Only allow simultaneous recognition for downward pans from the top
+            return translation.y > 0 && location.y < 100
+        }
+        return false
     }
 
     func dynamicFontChanged(_ notification: Notification) {

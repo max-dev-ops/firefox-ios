@@ -64,4 +64,14 @@ class SearchViewControllerTest: XCTestCase {
         searchViewController.viewModel.loader(dataLoaded: data)
         XCTAssertEqual(searchViewController.data.count, 3)
     }
+    
+    func testKeyboardDismissModeIsSetToNone() {
+        // Load the view to trigger viewDidLoad
+        _ = searchViewController.view
+        
+        // Verify that keyboardDismissMode is set to .none to prevent dismissal when scrolling
+        // This fixes the issue where suggestions view closes when attempting to scroll
+        // when New Tab is set to Custom
+        XCTAssertEqual(searchViewController.tableView.keyboardDismissMode, .none)
+    }
 }
